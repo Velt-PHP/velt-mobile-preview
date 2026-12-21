@@ -1,5 +1,5 @@
 const React = require('react');
-const { useCallback, useState } = React;
+const { useCallback, useEffect, useRef, useState } = React;
 const {
   ActivityIndicator,
   Button,
@@ -11,7 +11,7 @@ const {
   View,
 } = require('react-native');
 const { CameraView, useCameraPermissions } = require('expo-camera');
-const { extractPreviewMessage } = require('./src/previewPayload');
+const { extractPreviewMessage, validatePreviewContract, createPreviewClient } = require('./src/previewPayload');
 
 const logo = require('./assets/icon.png');
 
@@ -21,17 +21,30 @@ function App() {
   const [previewUrl, setPreviewUrl] = useState(null);
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
+  const clientRef = useRef(null);
+
+  useEffect(() => {
+    if (mode !== 'preview' || !clientRef.current) return undefined;
+    const timer = setInterval(() => {
+      clientRef.current?.heartbeat().catch((caught) => {
+        setError(caught instanceof Error ? caught.message : 'Preview connection interrupted.');
+        setMode('error');
+      });
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [mode]);
 
   const loadPreview = useCallback(async (url) => {
     setMode('loading');
     setError(null);
 
     try {
-      const response = await fetch(url);
-      const payload = await response.json();
+      const client = createPreviewClient(url);
+      clientRef.current = client;
+      const { payload } = await client.connect();
 
-      if (!response.ok) {
-        throw new Error(payload?.error?.message || 'Unable to load preview.');
+      if (!validatePreviewContract(payload)) {
+        throw new Error('Unsupported preview protocol version.');
       }
 
       setMessage(extractPreviewMessage(payload));
@@ -56,6 +69,7 @@ function App() {
     setPreviewUrl(null);
     setMessage(null);
     setError(null);
+    clientRef.current = null;
   }, []);
 
   const reload = useCallback(() => {
